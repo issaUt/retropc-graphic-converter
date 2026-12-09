@@ -10,14 +10,24 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $project = Join-Path $root "MzGraphConvApp\MzRubyConvGui\MzRubyConvGui.csproj"
 $publishRoot = Join-Path $root "publish"
 $distRoot = Join-Path $root "dist"
-$publishDir = Join-Path $publishRoot "MzRubyConvGui-$Runtime"
-$zipPath = Join-Path $distRoot "MzRubyConvGui-$Runtime.zip"
 
 if (!(Test-Path $project)) {
     throw "Project file was not found: $project"
 }
 
-Remove-Item -LiteralPath $publishDir -Recurse -Force -ErrorAction SilentlyContinue
+[xml]$projectXml = Get-Content -LiteralPath $project -Raw
+$version = [string]$projectXml.Project.PropertyGroup.Version
+if ([string]::IsNullOrWhiteSpace($version)) {
+    throw "Project version was not found: $project"
+}
+$publishDir = Join-Path $publishRoot "MzRubyConvGui-v$version-$Runtime"
+$zipPath = Join-Path $distRoot "MzRubyConvGui-v$version-$Runtime.zip"
+if (Test-Path -LiteralPath $publishDir) {
+    throw "Publish directory already exists: $publishDir"
+}
+if (Test-Path -LiteralPath $zipPath) {
+    throw "Release archive already exists: $zipPath"
+}
 New-Item -ItemType Directory -Force $publishDir | Out-Null
 New-Item -ItemType Directory -Force $distRoot | Out-Null
 
@@ -28,14 +38,20 @@ dotnet publish $project `
     -r $Runtime `
     --self-contained $selfContainedText `
     -o $publishDir
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet publish failed with exit code $LASTEXITCODE"
+}
 
+$runtimeNote = if ($SelfContained) { "The .NET runtime is bundled." } else { "This build requires .NET 8 Desktop Runtime (x64)." }
 $packageReadme = @"
-RetroPC Graphic Converter GUI
+RetroPC Graphic Converter GUI $version
 
 This package contains the Windows GUI only.
 
 Ruby and pngconvMZ.rb are not bundled. Install Ruby separately, then specify
-the converter script path in the GUI Script field.
+the converter script path in the GUI Settings tab.
+GRF (SLASH) output requires pngconvMZ Ruby core 0.1.5 or later.
+$runtimeNote
 
 Typical first-run settings:
 
@@ -46,8 +62,10 @@ Script:
   path\to\pngconvMZ.rb
 
 For PNG-only use, enable:
-  MZ-2500専用ファイルを出力しない
-For MZ-2500 file output, leave that option unchecked.
+  機種専用ファイルを出力しない
+For machine-specific file output, leave that option unchecked.
+Select GRF (SLASH) for palette and CBLOCK metadata in a single .GRF.BRD file.
+The MZ-2500 SLASH grload command is installed separately; it is not bundled.
 "@
 
 [System.IO.File]::WriteAllText(
@@ -56,7 +74,6 @@ For MZ-2500 file output, leave that option unchecked.
     [System.Text.UTF8Encoding]::new($true)
 )
 
-Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $publishDir "*") -DestinationPath $zipPath -Force
 
 Write-Host "Created package:"

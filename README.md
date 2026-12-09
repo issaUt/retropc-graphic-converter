@@ -1,6 +1,7 @@
 ﻿# RetroPC Graphic Converter GUI
 
 レトロPC向け画像変換スクリプトをWindows GUIから実行し、元画像・変換後PNG・生成ファイルを確認するためのVisual Studioソリューションです。
+現在の公開バージョンは `0.1.4-alpha` です。[変更履歴](CHANGELOG.md) / [リリースメモ](docs/releases/v0.1.4-alpha.md)
 
 ## Repository Layout
 
@@ -74,7 +75,7 @@ ruby pngconvMZ.rb --json --info
 正常に取得できる場合は、以下のように表示されます。
 
 ```text
-pngconvMZ 0.1.4
+pngconvMZ 0.1.5
 ```
 
 ここまで確認できれば、`Convert` タブで入力画像、出力先、変換条件を指定して実行できます。
@@ -129,6 +130,29 @@ dotnet build .\MzGraphConvApp\MzRubyConvGui\MzRubyConvGui.csproj
 生成されたファイルの利用や、実機・エミュレータでの読み込みは、利用者ご自身の責任で行ってください。重要なデータを扱う場合は、事前にバックアップを取ることをおすすめします。
 
 ## D88 Support
+
+### Output Format
+
+`Convert` タブの `Format` で形式を選択できます。選択は再起動後も保持します。
+
+- `BRD + BASIC`: 従来形式。既定値です。
+- `GRF (SLASH)`: パレット・CBLOCK・上下画像情報を含む `.GRF.BRD` を生成します。MZ-2500限定です。
+
+GRF出力にはRuby core `0.1.5` 以降が必要です。GUIは `--graphic-format grf` を渡します。
+GRF形式ではBASICローダーと `.palette` は生成しません。PNGプレビューは維持します。
+`split320x200` の上下データは単一GRFにまとめ、プレビューPNGは上下2枚に分けます。
+
+Windows / HOST上の `sample.GRF.BRD` は、MZへ取り込むと `sample.GRF`・BRD属性になります。
+読込み例は `grload HOST:images/sample.GRF.BRD` または `grload FD2:sample.GRF` です。
+既存GRFがある場合は上書き確認を表示します。Yesなら置換し、Noなら変換を中止して既存ファイルを維持します。
+GUIは同意した実行に限ってRubyへ `--overwrite-grf` を渡します。GRFは書込み完了後に置換します。
+MZ-2861ではGRFを選択できません。
+
+GRF形式でD88を生成する場合、保持チェックは `GRFファイルを残す` に切り替わります。
+チェックなしならD88保存後にGRFを削除し、PNGは残します。D88内の同名GRFの置換も、上書き確認への同意が必要です。
+GRFの内部名は `.GRF` を含めて16 bytes以内にしてください。
+
+### Disk Image
 
 `Convert` タブで `D88ディスクイメージを生成` を有効にすると、変換後の `BRD` / `BSD` をD88ディスクイメージへ追加できます。
 

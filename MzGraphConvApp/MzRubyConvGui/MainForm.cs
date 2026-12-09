@@ -28,6 +28,7 @@ public partial class MainForm : Form
     private readonly ComboBox txtOutputDir = new();
     private readonly ComboBox txtBaseName = new();
     private readonly ComboBox cmbMachine = new();
+    private readonly ComboBox cmbGraphicFormat = new();
     private readonly ComboBox cmbMode = new();
     private readonly ComboBox cmbFixed = new();
     private readonly ComboBox cmbLayout = new();
@@ -64,6 +65,7 @@ public partial class MainForm : Form
     private string? currentOriginalPath;
     private string? currentPreviewPath;
     private bool cancelRequested;
+    private bool overwriteGrfConfirmed;
 
     private sealed class MachineUiProfile
     {
@@ -225,6 +227,7 @@ public partial class MainForm : Form
         chkPngOnly.CheckedChanged += (_, _) => UpdateOptionState();
         chkCreateD88.CheckedChanged += (_, _) => UpdateOptionState();
         chkAppendToExistingD88.CheckedChanged += (_, _) => UpdateOptionState();
+        cmbGraphicFormat.SelectedIndexChanged += (_, _) => UpdateOptionState();
 
         controlsDisabledDuringRun.AddRange([pathsPanel, outputPanel, ditherPanel]);
 
@@ -296,6 +299,7 @@ public partial class MainForm : Form
         panel.Controls.Add(MakeLeftAlignedControl(cmbMachine, MachineAndModeComboWidth), 1, 3);
         panel.Controls.Add(MakeSmallLabel("MZ-2500 / MZ-2861"), 2, 3);
         panel.SetColumnSpan(panel.GetControlFromPosition(2, 3)!, 2);
+        AddRightOptionCombo(panel, "Format", cmbGraphicFormat, 3, ["BRD + BASIC", "GRF (SLASH)"]);
 
         panel.Controls.Add(MakeLabel("Mode"), 0, 4);
         SetupCombo(cmbMode, ["8", "16", "512", "4096"]);
@@ -587,6 +591,7 @@ public partial class MainForm : Form
         txtBaseName.Text = "output";
 
         SetCombo(cmbMachine, "mz2500");
+        cmbGraphicFormat.SelectedIndex = 0;
         RefreshMachineDependentCombos("512", "split320x200");
         cmbFixed.SelectedItem = "all";
         cmbResize.SelectedItem = "fit";
@@ -607,6 +612,7 @@ public partial class MainForm : Form
     {
         SetCombo(cmbMachine, "mz2500");
         RefreshMachineDependentCombos("8", "640x400");
+        cmbGraphicFormat.SelectedIndex = 0;
         SetCombo(cmbFixed, "R");
         SetCombo(cmbResize, "fit");
         SetCombo(cmbMethod, "floyd_steinberg");
@@ -660,6 +666,7 @@ public partial class MainForm : Form
             txtBaseName.Text = settings.BaseName ?? txtBaseName.Text;
             SetCombo(cmbMachine, settings.Machine);
             RefreshMachineDependentCombos(settings.Mode, settings.Layout);
+            cmbGraphicFormat.SelectedIndex = settings.GraphicFormat == "grf" ? 1 : 0;
             SetCombo(cmbFixed, settings.Fixed);
             SetCombo(cmbResize, settings.Resize);
             SetCombo(cmbMethod, settings.Method);
@@ -703,6 +710,7 @@ public partial class MainForm : Form
                 OutputDir = txtOutputDir.Text,
                 BaseName = txtBaseName.Text,
                 Machine = Selected(cmbMachine),
+                GraphicFormat = CurrentGraphicFormat(),
                 InputHistory = BuildHistory(txtInput, txtInput.Text),
                 OutputDirHistory = BuildHistory(txtOutputDir, txtOutputDir.Text),
                 BaseNameHistory = BuildHistory(txtBaseName, txtBaseName.Text),
@@ -1218,6 +1226,12 @@ public partial class MainForm : Form
         chkCreateD88.Enabled = !chkPngOnly.Checked;
         chkAppendToExistingD88.Enabled = chkCreateD88.Checked;
         chkKeepD88Sidecar.Enabled = chkCreateD88.Checked;
+        if (profile.Id != "mz2500" && cmbGraphicFormat.SelectedIndex != 0)
+        {
+            cmbGraphicFormat.SelectedIndex = 0;
+        }
+        cmbGraphicFormat.Enabled = profile.Id == "mz2500" && !chkPngOnly.Checked;
+        chkKeepD88Sidecar.Text = UseGrfOutput() ? "GRFファイルを残す" : "BRD/BSDファイルを残す";
         UpdateD88PathDisplay();
     }
 
@@ -1367,6 +1381,7 @@ public partial class MainForm : Form
 
     private bool ConfirmOverwriteExistingOutputs()
     {
+        overwriteGrfConfirmed = false;
         var existing = BuildExpectedOutputPaths()
             .Where(File.Exists)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -1384,8 +1399,10 @@ public partial class MainForm : Form
 
         using var dialog = new CenteredConfirmDialog(
             "Overwrite Existing Files",
-            $"The following output files already exist and will be overwritten:{Environment.NewLine}{Environment.NewLine}{preview}{Environment.NewLine}{Environment.NewLine}Continue?");
-        return dialog.ShowDialogCentered(this) == DialogResult.Yes;
+            $"既存のファイルを上書きしますか？{Environment.NewLine}{Environment.NewLine}{preview}");
+        var confirmed = dialog.ShowDialogCentered(this) == DialogResult.Yes;
+        overwriteGrfConfirmed = confirmed && UseGrfOutput();
+        return confirmed;
     }
 
     private RubyRunRequest BuildRubyRequest()
@@ -1474,6 +1491,15 @@ public partial class MainForm : Form
         yield return txtScript.Text.Trim();
         yield return "--json";
         yield return "--quiet";
+        if (UseGrfOutput())
+        {
+            yield return "--graphic-format";
+            yield return "grf";
+            if (overwriteGrfConfirmed)
+            {
+                yield return "--overwrite-grf";
+            }
+        }
         if (chkPngOnly.Checked)
         {
             yield return "--png-only";
@@ -1548,6 +1574,25 @@ public partial class MainForm : Form
             yield return CurrentD88Path();
         }
 
+        if (UseGrfOutput())
+        {
+            foreach (var path in BuildProjectedGrfPaths())
+            {
+                yield return path;
+                var stem = path[..^".GRF.BRD".Length];
+                if (layout == "split320x200")
+                {
+                    yield return stem + "_u.png";
+                    yield return stem + "_l.png";
+                }
+                else
+                {
+                    yield return stem + ".png";
+                }
+            }
+            yield break;
+        }
+
         if (mode == "512")
         {
             foreach (var fixedChannel in FixedChannelsForOutput())
@@ -1616,6 +1661,15 @@ public partial class MainForm : Form
         var mode = Selected(cmbMode);
         var layout = Selected(cmbLayout);
 
+        if (UseGrfOutput())
+        {
+            foreach (var path in BuildProjectedGrfPaths())
+            {
+                yield return Path.GetFileNameWithoutExtension(path);
+            }
+            yield break;
+        }
+
         if (mode == "512")
         {
             foreach (var fixedChannel in FixedChannelsForOutput())
@@ -1649,6 +1703,19 @@ public partial class MainForm : Form
         }
 
         return Path.GetDirectoryName(txtInput.Text.Trim()) ?? Environment.CurrentDirectory;
+    }
+
+    private string CurrentGraphicFormat() => cmbGraphicFormat.SelectedIndex == 1 ? "grf" : "legacy";
+
+    private bool UseGrfOutput() => !chkPngOnly.Checked && CurrentGraphicFormat() == "grf";
+
+    private IEnumerable<string> BuildProjectedGrfPaths()
+    {
+        var stem = OutputBaseStem();
+        var stems = Selected(cmbMode) == "512"
+            ? FixedChannelsForOutput().Select(channel => $"{stem}_{FixedChannelToken(channel)}")
+            : new[] { stem };
+        return stems.Select(name => Path.Combine(CurrentOutputDirectory(), name + ".GRF.BRD"));
     }
 
     private string OutputBaseStem()
@@ -1710,6 +1777,7 @@ public partial class MainForm : Form
 
         AddOutputFiles(outputs, "png", "PNG");
         AddOutputFiles(outputs, "brd", "BRD");
+        AddOutputFiles(outputs, "grf", "GRF");
         AddOutputFiles(outputs, "bsd", "BSD");
         AddOutputFiles(outputs, "palette", "Palette");
         AddOutputFiles(outputs, "d88", "D88");
